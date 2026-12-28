@@ -1,5 +1,17 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CaseStudyData, PhotoConfig, Palette, formatSectorDefault, parseWaterRows, serializeWaterRows, WaterQualityRow } from "../creator_types";
 import logoUrl from "@assets/logo_white.png";
+
+/**
+ * Standard Permionics case study: always two A4 pages, fixed headings and order.
+ *
+ * Page 1  sidebar: Fast facts, Technologies used
+ *         main:    Introduction, The challenge, The technical solution,
+ *                  Process flow and water balance
+ * Page 2  sidebar: Built for steady operation, Value, Where it fits, For more information
+ *         main:    Before and after, Feed water, Performance, Where the water goes,
+ *                  Conclusion + image space
+ */
 
 interface Props {
   data: CaseStudyData;
@@ -8,38 +20,115 @@ interface Props {
   onChange?: (data: CaseStudyData) => void;
 }
 
+// A4 at 96 dpi. The PDF export cuts the preview at .cs-page-break, so each page must be exactly this tall.
+const PAGE_W = 794;
+const PAGE_H = 1123;
+const SIDEBAR_W = 189;
+const MIN_SCALE = 0.76;
+const GREEN = "#0b7a4b";
+const ORANGE = "#b4531a";
+
+const DEFAULT_CFG: PhotoConfig = { height: 140, fit: "cover", position: "center" };
+
 function lines(text?: string): string[] {
   if (!text) return [];
   return String(text).split("\n").map((l) => l.trim()).filter(Boolean);
 }
 
-function highlightTitle(title: string, highlight: string, highlightColor: string) {
-  if (!highlight || !title.startsWith(highlight)) return <>{title}</>;
-  const rest = title.slice(highlight.length);
-  return <><span style={{ color: highlightColor, fontSize: "18px" }}>{highlight}</span>{rest}</>;
+function toNumber(value?: string): number | null {
+  const m = String(value ?? "").replace(/,/g, "").match(/\d+(\.\d+)?/);
+  return m ? Number(m[0]) : null;
 }
 
-const DEFAULT_CFG: PhotoConfig = { height: 140, fit: "cover", position: "center" };
+function highlightTitle(title: string, highlight: string, highlightColor: string) {
+  if (!highlight || !title.startsWith(highlight)) return <>{title}</>;
+  return <><span style={{ color: highlightColor }}>{highlight}</span>{title.slice(highlight.length)}</>;
+}
 
-function ImgBox({ src, caption, cfg: cfgProp, primary, light, lightBorder }: {
-  src: string | null; caption: string; cfg?: PhotoConfig;
-  primary: string; light: string; lightBorder: string;
+/** Feed, treated and reject flow, read from the "flow" row of the water table. */
+function getWaterBalance(rows: WaterQualityRow[]) {
+  const row = rows.find((r) => /flow|volume/i.test(r.parameter));
+  const feed = toNumber(row?.feed);
+  const treated = toNumber(row?.treated);
+  if (!row || !feed || treated === null || treated <= 0 || treated > feed) return null;
+  const recovery = Math.round((treated / feed) * 100);
+  return { unit: row.unit, feed, treated, reject: Number((feed - treated).toFixed(2)), recovery };
+}
+
+/** Finds the largest text scale at which a page fits A4. Runs again whenever the content changes. */
+function useFitScale(content: unknown) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  const [fontsReady, setFontsReady] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    document.fonts?.ready.then(() => active && setFontsReady(true));
+    return () => { active = false; };
+  }, []);
+
+  useLayoutEffect(() => { setScale(1); }, [content, fontsReady]);
+
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const tooTall = el.scrollHeight > PAGE_H + 1;
+    if (tooTall && scale > MIN_SCALE) setScale(Math.max(MIN_SCALE, Number((scale - 0.02).toFixed(2))));
+    else setOverflows(tooTall);
+  }, [content, fontsReady, scale]);
+
+  return { ref, scale, overflows };
+}
+
+function Photo({ src, caption, cfg = DEFAULT_CFG, placeholder, palette, scale, fill = false }: {
+  src: string | null; caption?: string; cfg?: PhotoConfig; placeholder: string;
+  palette: Palette; scale: number; fill?: boolean;
 }) {
-  const cfg = cfgProp ?? DEFAULT_CFG;
+  const { primary, accent, light, lightBorder } = palette;
+  // --cs-h keeps the height in direct print, where index.css resets the height of every div.
+  const height = fill ? "150px" : `${cfg.height}px`;
+  const size: React.CSSProperties & Record<"--cs-h", string> = { ...(fill ? { flex: `1 0 ${height}` } : { height }), "--cs-h": height };
   return (
-    <div className="print-avoid-break" style={{ margin: "12px 0", border: `1px solid ${lightBorder}`, borderRadius: "2px", overflow: "hidden" }}>
+    <div style={{ border: `1px solid ${lightBorder}`, borderRadius: "2px", overflow: "hidden", display: "flex", flexDirection: "column", height: fill ? "100%" : undefined }}>
       {src ? (
-        <img src={src} alt={caption} style={{ width: "100%", display: "block", height: `${cfg.height}px`, objectFit: cfg.fit, objectPosition: cfg.position }} />
+        // A background is used because html2canvas (PDF and image export) ignores object-fit and would stretch an <img>.
+        <div
+          className="cs-fixed-height"
+          role="img"
+          aria-label={caption || placeholder}
+          style={{
+            ...size,
+            backgroundImage: `url("${src}")`,
+            backgroundSize: cfg.fit === "fill" ? "100% 100%" : cfg.fit,
+            backgroundPosition: cfg.position,
+            backgroundRepeat: "no-repeat",
+            backgroundColor: "#fff",
+          }}
+        />
       ) : (
-        <div style={{ background: "#e8ecef", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "8pt", color: "#999", height: `${cfg.height}px` }}>
-          [ Photo will appear here ]
+        <div className="cs-fixed-height" style={{ ...size, background: light, border: `1px dashed ${accent}`, display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", padding: "8px", fontSize: "8pt", color: primary }}>
+          {placeholder}
         </div>
       )}
-      {caption && (
-        <div style={{ background: light, padding: "5px 8px", fontSize: "7.5pt", color: primary, fontStyle: "italic", lineHeight: 1.4, borderTop: `1px solid ${lightBorder}` }}>
-          {caption}
-        </div>
+      {src && caption && (
+        <div style={{ background: light, padding: "4px 7px", fontSize: `${7.2 * scale}pt`, color: primary, lineHeight: 1.35 }}>{caption}</div>
       )}
+    </div>
+  );
+}
+
+function FlowBox({ text, kind, palette }: { text: string; kind: "feed" | "stage" | "product"; palette: Palette }) {
+  const [title, ...details] = text.split("|").map((t) => t.trim());
+  const look = {
+    feed: { background: palette.light, color: palette.primary, border: `1px solid ${palette.accent}` },
+    stage: { background: palette.primary, color: "#fff", border: `1px solid ${palette.primary}` },
+    product: { background: GREEN, color: "#fff", border: `1px solid ${GREEN}` },
+  }[kind];
+  return (
+    <div style={{ ...look, flex: 1, minWidth: 0, borderRadius: "4px", padding: "7px 5px", textAlign: "center", display: "flex", flexDirection: "column", justifyContent: "center" }}>
+      <div style={{ fontSize: "8pt", fontWeight: 700, lineHeight: 1.25 }}>{title}</div>
+      {details.filter(Boolean).map((d, i) => <div key={i} style={{ fontSize: "7pt", lineHeight: 1.35 }}>{d}</div>)}
     </div>
   );
 }
@@ -48,11 +137,11 @@ type EditableField = keyof CaseStudyData;
 
 export function CaseStudyPreview({ data, palette, editable = false, onChange }: Props) {
   const { primary, accent, light, lightBorder, highlight, headerCat, headerSub, sidebarBullet } = palette;
+  const page1 = useFitScale(data);
+  const page2 = useFitScale(data);
   const waterRows = parseWaterRows(data.waterData);
-  const perfStabLines = lines(data.perfStab);
-  const valueDelLines = lines(data.valueDel);
-  const sidebarBulletLines = lines(data.sidebarBullets);
-  const techLines = lines(data.techList);
+  const balance = getWaterBalance(waterRows);
+  const isDesign = data.figuresBasis === "design";
 
   const editField = (field: EditableField, value: string) => {
     if (onChange) onChange({ ...data, [field]: value });
@@ -110,377 +199,310 @@ export function CaseStudyPreview({ data, palette, editable = false, onChange }: 
     );
   }
 
-  const renderSidebarBullet = (text: string, i: number) => (
-    <li key={i} style={{ listStyle: "none", paddingLeft: "11px", position: "relative", marginBottom: "4px", lineHeight: 1.35, fontSize: "7.5pt", color: "#333" }}>
-      <span style={{ position: "absolute", left: 0, top: "3px", color: sidebarBullet, fontSize: "6px" }}>▶</span>
-      {text}
-    </li>
+  const waterCell = (row: WaterQualityRow, i: number, col: keyof WaterQualityRow) =>
+    editable ? (
+      <span
+        contentEditable
+        suppressContentEditableWarning
+        className="cs-editable-text"
+        style={{ display: "inline-block", minWidth: "20px", cursor: "text" }}
+        onBlur={(e) => handleWaterCellBlur(i, col, e.currentTarget.innerText)}
+      >
+        {row[col]}
+      </span>
+    ) : row[col];
+
+  // ---- Shared building blocks -------------------------------------------------
+
+  const heading = (text: string, k: number) => (
+    <div style={{ fontSize: `${10.5 * k}pt`, fontWeight: 700, color: accent, borderBottom: `1.5px solid ${accent}`, paddingBottom: "3px", marginBottom: "7px" }}>{text}</div>
   );
 
-  const renderSiteBullet = (text: string, i: number) => (
-    <li key={i} style={{ listStyle: "none", paddingLeft: "12px", position: "relative", fontSize: "7.5pt", marginBottom: "4px", color: "#333", lineHeight: 1.35 }}>
-      <span style={{ position: "absolute", left: 0, color: sidebarBullet, fontWeight: 700 }}>•</span>
-      {text}
-    </li>
+  const sideSection = (title: string, body: React.ReactNode, k: number) => (
+    <div style={{ marginBottom: "18px" }}>
+      <div style={{ fontSize: `${8.6 * k}pt`, fontWeight: 700, color: primary, borderBottom: `1px solid ${accent}`, paddingBottom: "3px", marginBottom: "7px" }}>{title}</div>
+      <div style={{ fontSize: `${8 * k}pt`, color: "#222", lineHeight: 1.42 }}>{body}</div>
+    </div>
   );
 
-  const subTitle = [data.capacity && `${data.capacity} Reverse Osmosis Plant`, data.application, `${data.clientName}, ${data.location}`].filter(Boolean).join(" · ");
+  const bullets = (items: string[]) => items.map((text, i) => (
+    <div key={i} style={{ display: "flex", marginBottom: "4px" }}>
+      <span style={{ width: "12px", flexShrink: 0, color: sidebarBullet, fontWeight: 700 }}>•</span><span>{text}</span>
+    </div>
+  ));
 
-  const headingStyle: React.CSSProperties = {
-    fontSize: "10pt", fontWeight: 700, color: accent, marginTop: 0, marginBottom: "5px",
-    paddingBottom: "3px", borderBottom: `2px solid ${accent}`, textTransform: "uppercase", letterSpacing: "0.5px",
-  };
+  const para = (k: number): React.CSSProperties => ({ fontSize: `${8.8 * k}pt`, lineHeight: 1.45, color: "#222", margin: "0 0 6px" });
+  const th = (k: number): React.CSSProperties => ({ padding: "5px 8px", textAlign: "left", fontWeight: 600, fontSize: `${8.3 * k}pt`, background: primary, color: "#fff" });
+  const td = (k: number, i: number): React.CSSProperties => ({ padding: "5px 8px", borderBottom: `1px solid ${lightBorder}`, fontSize: `${8.3 * k}pt`, color: "#222", background: i % 2 ? light : "#fff" });
+  const nameCell: React.CSSProperties = { fontWeight: 600, color: primary };
+
+  const pageStyle: React.CSSProperties = { width: `${PAGE_W}px`, minHeight: `${PAGE_H}px`, display: "flex", flexDirection: "column", background: "#fff" };
+  const sidebarStyle: React.CSSProperties = { width: `${SIDEBAR_W}px`, flexShrink: 0, boxSizing: "border-box", background: light, padding: "20px 17px" };
+  const mainStyle: React.CSSProperties = { flex: 1, minWidth: 0, boxSizing: "border-box", padding: "18px 30px 14px", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "10px" };
+
+  const footer = (page: number) => (
+    <div style={{ background: primary, color: "#fff", fontSize: "7pt", height: "36px", flexShrink: 0, boxSizing: "border-box", padding: "0 30px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+      <span>© {new Date().getFullYear()} {data.companyName} | Creating Sustainable Environment for Industries and Society</span>
+      <span>{data.website} &nbsp; {page}/2</span>
+    </div>
+  );
+
+  const tooLong = (page: number) => editable && (
+    <div className="print-hide" data-html2canvas-ignore="true" style={{ background: "#fef2f2", color: "#b91c1c", fontSize: "9pt", fontWeight: 600, padding: "6px 30px" }}>
+      Page {page} has too much text for one A4 page. Please shorten it or reduce the photo height.
+    </div>
+  );
+
+  // ---- Content ----------------------------------------------------------------
+
+  const facts = (data.siteInfoFields || [
+    { id: "location", label: "Location", value: data.location || "", visible: true },
+    { id: "sector", label: "Industry", value: formatSectorDefault(data.sector), visible: true },
+    { id: "application", label: "Application", value: data.application || "", visible: true },
+    { id: "capacity", label: "Capacity", value: data.capacity || "", visible: true },
+    { id: "clientName", label: "Client", value: data.clientName || "", visible: true },
+  ]).filter((f) => f.visible !== false && f.value);
+  if ((data.showDelivery ?? true) && data.delivery && !facts.some((f) => /delivery/i.test(f.label))) {
+    facts.push({ id: "delivery", label: data.deliveryLabel || "Delivery", value: data.delivery, visible: true });
+  }
+
+  const subTitle = [data.capacity, data.application, data.clientName, data.location].filter(Boolean).join(" · ");
+
+  // The flow strip uses the project's own steps. Without them it shows feed, system and product from the water table.
+  const tds = waterRows.find((r) => /dissolved solids|tds/i.test(r.parameter));
+  const flowSteps = lines(data.flowSteps).length >= 2 ? lines(data.flowSteps) : [
+    ["Feed water", balance && `${balance.feed} ${balance.unit}`, tds?.feed && `${tds.feed} ${tds.unit} TDS`].filter(Boolean).join("|"),
+    ["Treatment system", data.application].filter(Boolean).join("|"),
+    ["Treated water", balance && `${balance.treated} ${balance.unit}`, tds?.treated && `${tds.treated} ${tds.unit} TDS`].filter(Boolean).join("|"),
+  ];
+
+  const feedRows = waterRows.filter((r) => r.feed && !/flow|volume/i.test(r.parameter));
+  const feedPairs = Array.from({ length: Math.ceil(feedRows.length / 2) }, (_, i) => [feedRows[i], feedRows[i + Math.ceil(feedRows.length / 2)]]);
+  const withUnit = (r?: WaterQualityRow) => (r ? `${r.feed}${/^[-—–]?$/.test(r.unit) ? "" : ` ${r.unit}`}` : "");
+
+  const cards = (data.cards || []).filter((c) => c && c.number).slice(0, 4);
+
+  const k1 = page1.scale;
+  const k2 = page2.scale;
 
   return (
-    <div id="cs-root" style={{ fontFamily: "'Open Sans', Arial, sans-serif", fontSize: "9pt", color: "#1a1a1a", background: "#fff", width: "794px", margin: "0 auto" }}>
+    <div id="cs-root" style={{ fontFamily: "Inter, 'Open Sans', Arial, sans-serif", color: "#222", background: "#fff", width: `${PAGE_W}px`, margin: "0 auto" }}>
 
-      {/* CLIENT STRIP */}
-      <div style={{ background: light, borderBottom: `3px solid ${accent}`, padding: "7px 24px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-          <div style={{ fontSize: "7pt", fontWeight: 700, textTransform: "uppercase", letterSpacing: "1.5px", color: accent }}>Client</div>
-          <div style={{ width: "2px", height: "28px", background: accent, borderRadius: "1px" }} />
-          <div style={{ fontSize: "12pt", fontWeight: 700, color: primary }}>
-            <EditText field="clientName" value={data.clientName} style={{ fontSize: "12pt", fontWeight: 700, color: primary }} />
+      {/* ============================== PAGE 1 ============================== */}
+      <div ref={page1.ref} className="cs-page" style={pageStyle}>
+        <div style={{ display: "flex", color: "#fff", flexShrink: 0 }}>
+          <div style={{ width: `${SIDEBAR_W}px`, background: primary, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <img id="cs-logo" src={logoUrl} alt="Permionics" style={{ width: "148px", display: "block" }} />
           </div>
-        </div>
-        <div style={{ fontSize: "7pt", color: "#666", textAlign: "right", letterSpacing: "0.3px" }}>
-          <EditText field="location" value={data.location} style={{ fontSize: "7pt", color: "#666" }} /> &nbsp;·&nbsp; <EditText field="sector" value={data.sector} style={{ fontSize: "7pt", color: "#666" }} /> Sector
-        </div>
-      </div>
-
-      {/* HEADER */}
-      <div style={{ background: primary, color: "white", display: "flex", alignItems: "stretch", minHeight: "96px" }}>
-        <div style={{ background: primary, width: "185px", minWidth: "185px", display: "flex", alignItems: "center", justifyContent: "center", padding: "14px 16px" }}>
-          <img id="cs-logo" src={logoUrl} alt="Permionics" style={{ width: "155px", display: "block" }} />
-        </div>
-        <div style={{ background: accent, flex: 1, padding: "14px 24px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
-          <div style={{ fontSize: "7px", letterSpacing: "3px", textTransform: "uppercase", color: headerCat, marginBottom: "5px", fontWeight: 600 }}>
-            <EditText field="categoryLabel" value={data.categoryLabel} style={{ fontSize: "7px", color: headerCat }} />
-          </div>
-          <div style={{ fontSize: "16px", fontWeight: 700, color: "#fff", lineHeight: 1.2, letterSpacing: "0.3px" }}>
-            {highlightTitle(data.csTitle || "Case Study Title", data.titleHL, highlight)}
-          </div>
-          <div style={{ fontSize: "9.5px", color: headerSub, marginTop: "5px" }}>{subTitle}</div>
-        </div>
-      </div>
-
-      {/* PAGE 1 BODY */}
-      <div style={{ display: "flex", alignItems: "stretch" }}>
-        {/* LEFT SIDEBAR */}
-        <div style={{ width: "185px", minWidth: "185px", background: light, borderRight: `1px solid ${lightBorder}`, padding: "14px 12px" }}>
-          <div style={{ background: light, borderLeft: `4px solid ${accent}`, padding: "10px", marginBottom: "16px" }}>
-            <div style={{ fontSize: "8.5pt", fontWeight: 700, color: primary, textTransform: "uppercase", letterSpacing: "1px", marginBottom: "8px", borderBottom: `1px solid ${lightBorder}`, paddingBottom: "4px" }}>
-              Site Information
+          <div style={{ flex: 1, background: accent, padding: "17px 30px" }}>
+            <div style={{ fontSize: "7.6pt", letterSpacing: "1px", textTransform: "uppercase", color: headerCat }}>
+              <EditText field="categoryLabel" value={data.categoryLabel} />
             </div>
-            {(data.siteInfoFields || [
-              { id: "location", label: "Location:", value: data.location || "", visible: true },
-              { id: "sector", label: "Industry:", value: formatSectorDefault(data.sector), visible: true },
-              { id: "application", label: "Application:", value: data.application || "", visible: true },
-              { id: "capacity", label: "Capacity:", value: data.capacity || "", visible: true },
-              { id: "clientName", label: "Client:", value: data.clientName || "", visible: true },
-            ])
-              .filter(f => f.visible !== false)
-              .map((field) => (
-                <div key={field.id} style={{ display: "block", marginBottom: "7px", fontSize: "7.5pt", lineHeight: 1.35 }}>
-                  <span style={{ display: "block", fontWeight: 700, color: primary, textTransform: "uppercase", fontSize: "6.5pt", letterSpacing: "0.5px", marginBottom: "1px" }}>{field.label}</span>
-                  <span style={{ display: "block", color: "#333", fontSize: "7.5pt" }}>{field.value}</span>
-                </div>
-              ))
-            }
-            <ul style={{ marginTop: "10px", paddingLeft: 0 }}>{sidebarBulletLines.map(renderSiteBullet)}</ul>
+            <div style={{ fontSize: "16.5pt", fontWeight: 700, lineHeight: 1.2, margin: "5px 0" }}>
+              {highlightTitle(data.csTitle || "Case study title", data.titleHL, highlight)}
+            </div>
+            <div style={{ fontSize: "8.8pt", lineHeight: 1.35, color: headerSub }}>{subTitle}</div>
           </div>
+        </div>
+        {page1.overflows && tooLong(1)}
 
-          {/* Technologies Used Section */}
-          {(data.showTech ?? true) && (
-            <div style={{ marginBottom: "16px" }}>
-              <div style={{ fontSize: "7pt", fontWeight: 700, color: accent, textTransform: "uppercase", letterSpacing: "0.8px", borderBottom: `2px solid ${accent}`, paddingBottom: "3px", marginBottom: "7px" }}>
-                {data.techLabel || "Technologies Used"}
+        <div style={{ display: "flex", flex: 1 }}>
+          <div style={sidebarStyle}>
+            {sideSection("Fast facts", facts.map((f) => (
+              <div key={f.id} style={{ marginBottom: "8px" }}>
+                <div style={{ fontWeight: 700, color: accent, fontSize: `${7.6 * k1}pt` }}>{f.label.replace(/:\s*$/, "")}</div>
+                <div>{f.value}</div>
               </div>
-              <ul style={{ paddingLeft: 0 }}>{techLines.map(renderSidebarBullet)}</ul>
-            </div>
-          )}
-
-          {/* Delivery Model Section */}
-          {(data.showDelivery ?? true) && (
-            <div style={{ marginBottom: "16px" }}>
-              <div style={{ fontSize: "7pt", fontWeight: 700, color: accent, textTransform: "uppercase", letterSpacing: "0.8px", borderBottom: `2px solid ${accent}`, paddingBottom: "3px", marginBottom: "7px" }}>
-                {data.deliveryLabel || "Delivery Model"}
-              </div>
-              <div style={{ fontSize: "7.5pt", color: "#333", lineHeight: 1.45 }}>{data.delivery}</div>
-            </div>
-          )}
-
-          {/* Operations Section */}
-          {(data.showOperations ?? true) && (
-            <div style={{ marginBottom: "16px" }}>
-              <div style={{ fontSize: "7pt", fontWeight: 700, color: accent, textTransform: "uppercase", letterSpacing: "0.8px", borderBottom: `2px solid ${accent}`, paddingBottom: "3px", marginBottom: "7px" }}>
-                {data.operationsLabel || "Operations"}
-              </div>
-              <div style={{ fontSize: "7.5pt", color: "#333", lineHeight: 1.45 }}>{data.operations}</div>
-            </div>
-          )}
-        </div>
-
-        {/* MAIN CONTENT */}
-        <div style={{ flex: 1, padding: "14px 20px", minWidth: 0 }}>
-          {data.statBar && (
-            <div style={{ background: primary, color: "white", padding: "10px 14px", marginBottom: "16px", borderRadius: "2px" }}>
-              <div style={{ fontSize: "9pt", fontWeight: 700, color: highlight, letterSpacing: "0.5px", lineHeight: 1.5 }}>
-                <EditText field="statBar" value={data.statBar} style={{ fontSize: "9pt", fontWeight: 700, color: highlight }} />
-              </div>
-            </div>
-          )}
-
-          <div style={headingStyle}>Introduction</div>
-          {String(data.intro || "").split("\n\n").map((para, i) => (
-            <p key={i} style={{ fontSize: "8.5pt", lineHeight: 1.6, color: "#222", marginBottom: "8px" }}>
-              {editable ? (
-                <span
-                  contentEditable
-                  suppressContentEditableWarning
-                  className="cs-editable-text"
-                  style={{ display: "block" }}
-                  onBlur={(e) => {
-                    const el = e.currentTarget;
-                    const parts = String(data.intro || "").split("\n\n");
-                    parts[i] = el.innerText;
-                    editField("intro", parts.join("\n\n"));
-                  }}
-                >
-                  {para}
-                </span>
-              ) : para}
-            </p>
-          ))}
-          <ImgBox src={data.plantImg} caption={data.plantCap} cfg={data.plantImgCfg} primary={primary} light={light} lightBorder={lightBorder} />
-
-          <div style={headingStyle}>The Challenge</div>
-          {data.challengeProblem && (
-            <p style={{ fontSize: "8.5pt", lineHeight: 1.6, color: "#222", marginBottom: "8px" }}>
-              <strong>The Problem.</strong>{" "}
-              <EditText field="challengeProblem" value={data.challengeProblem} multiline style={{ fontSize: "8.5pt", color: "#222" }} />
-            </p>
-          )}
-          {data.challengeLimits && (
-            <p style={{ fontSize: "8.5pt", lineHeight: 1.6, color: "#222", marginBottom: "8px" }}>
-              <strong>Existing Limitations.</strong>{" "}
-              <EditText field="challengeLimits" value={data.challengeLimits} multiline style={{ fontSize: "8.5pt", color: "#222" }} />
-            </p>
-          )}
-
-          <div style={headingStyle}>The Technical Solution</div>
-          {data.solDesign && (
-            <p style={{ fontSize: "8.5pt", lineHeight: 1.6, color: "#222", marginBottom: "8px" }}>
-              <strong>System Design.</strong>{" "}
-              <EditText field="solDesign" value={data.solDesign} multiline style={{ fontSize: "8.5pt", color: "#222" }} />
-            </p>
-          )}
-          {data.solAuto && (
-            <p style={{ fontSize: "8.5pt", lineHeight: 1.6, color: "#222", marginBottom: "8px" }}>
-              <strong>Automation &amp; Control.</strong>{" "}
-              <EditText field="solAuto" value={data.solAuto} multiline style={{ fontSize: "8.5pt", color: "#222" }} />
-            </p>
-          )}
-          {data.solBOO && (
-            <p style={{ fontSize: "8.5pt", lineHeight: 1.6, color: "#222", marginBottom: "8px" }}>
-              <strong>BOO Delivery Model.</strong>{" "}
-              <EditText field="solBOO" value={data.solBOO} multiline style={{ fontSize: "8.5pt", color: "#222" }} />
-            </p>
-          )}
-          <ImgBox src={data.handshakeImg} caption={data.handshakeCap} cfg={data.handshakeImgCfg} primary={primary} light={light} lightBorder={lightBorder} />
-        </div>
-      </div>
-
-      {/* PAGE BREAK */}
-      <div className="cs-page-break" style={{ borderTop: `3px solid ${primary}`, marginTop: "8px" }} />
-
-      {/* PAGE 2 BODY */}
-      <div style={{ display: "flex", alignItems: "stretch" }}>
-        {/* LEFT SIDEBAR PAGE 2 */}
-        <div style={{ width: "185px", minWidth: "185px", background: light, borderRight: `1px solid ${lightBorder}`, padding: "14px 12px" }}>
-          {[
-            ["Performance Stability", perfStabLines.map(renderSidebarBullet)],
-            ["Value Delivered", valueDelLines.map(renderSidebarBullet)],
-          ].map(([heading, bullets]) => (
-            <div key={String(heading)} style={{ marginBottom: "16px" }}>
-              <div style={{ fontSize: "7pt", fontWeight: 700, color: accent, textTransform: "uppercase", letterSpacing: "0.8px", borderBottom: `2px solid ${accent}`, paddingBottom: "3px", marginBottom: "7px" }}>{heading}</div>
-              <ul style={{ paddingLeft: 0 }}>{bullets}</ul>
-            </div>
-          ))}
-          <div style={{ marginBottom: "16px" }}>
-            <div style={{ fontSize: "7pt", fontWeight: 700, color: accent, textTransform: "uppercase", letterSpacing: "0.8px", borderBottom: `2px solid ${accent}`, paddingBottom: "3px", marginBottom: "7px" }}>Environmental Impact</div>
-            <div style={{ fontSize: "7.5pt", color: "#333", lineHeight: 1.45 }}>
-              <EditText field="envImpact" value={data.envImpact} multiline style={{ fontSize: "7.5pt", color: "#333" }} />
-            </div>
+            )), k1)}
+            {(data.showTech ?? true) && sideSection("Technologies used", bullets(lines(data.techList)), k1)}
           </div>
-          <div style={{ marginBottom: "16px" }}>
-            <div style={{ fontSize: "7pt", fontWeight: 700, color: accent, textTransform: "uppercase", letterSpacing: "0.8px", borderBottom: `2px solid ${accent}`, paddingBottom: "3px", marginBottom: "7px" }}>For More Information</div>
-            <div style={{ fontSize: "7.5pt", color: "#333", lineHeight: 1.6 }}>
-              {data.companyName}<br />
-              <span style={{ color: accent }}>{data.website}</span><br />
-              {data.division}<br />
-              {data.regions}
-            </div>
-          </div>
-        </div>
 
-        {/* MAIN CONTENT PAGE 2 */}
-        <div style={{ flex: 1, padding: "14px 20px", minWidth: 0 }}>
-          <div style={headingStyle}>Operational Results</div>
-
-          <div style={{ display: "flex", gap: "10px", margin: "10px 0" }}>
-            {(data.cards || []).filter((c) => c && c.number).map((card, i) => (
-              <div key={i} className="print-avoid-break" style={{ flex: 1, border: `1px solid ${accent}`, borderTop: `4px solid ${accent}`, padding: "10px 10px 8px", borderRadius: "2px", textAlign: "center" }}>
-                <div style={{ fontSize: "17pt", fontWeight: 700, color: accent, lineHeight: 1, marginBottom: "4px" }}>{card.number}</div>
-                <div style={{ fontSize: "7pt", color: "#444", textTransform: "uppercase", letterSpacing: "0.5px", lineHeight: 1.3 }}>
-                  {String(card.label || "").split("\n").map((line, j, arr) => (
-                    <span key={j}>{line}{j < arr.length - 1 && <br />}</span>
+          <div style={mainStyle}>
+            <div>
+              {heading("Introduction", k1)}
+              <div style={{ display: "flex", gap: "18px", alignItems: "flex-start" }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  {String(data.intro || "").split("\n\n").map((text, i) => (
+                    <p key={i} style={para(k1)}>
+                      {editable ? (
+                        <span
+                          contentEditable
+                          suppressContentEditableWarning
+                          className="cs-editable-text"
+                          style={{ display: "block" }}
+                          onBlur={(e) => {
+                            const parts = String(data.intro || "").split("\n\n");
+                            parts[i] = e.currentTarget.innerText;
+                            editField("intro", parts.join("\n\n"));
+                          }}
+                        >
+                          {text}
+                        </span>
+                      ) : text}
+                    </p>
                   ))}
                 </div>
+                <div style={{ width: "182px", flexShrink: 0 }}>
+                  <Photo src={data.plantImg} caption={data.plantCap} cfg={data.plantImgCfg} placeholder="Client site photo" palette={palette} scale={k1} />
+                </div>
               </div>
-            ))}
-          </div>
-
-          <div style={headingStyle}>Before &amp; After: Water Quality Comparison</div>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "8pt", margin: "8px 0" }}>
-            <thead>
-              <tr style={{ background: primary, color: "white" }}>
-                {["Parameter", "Unit", "Feed (Raw)", "Treated Water"].map((h) => (
-                  <th key={h} style={{ padding: "6px 8px", textAlign: "left", fontWeight: 600, fontSize: "7.5pt", letterSpacing: "0.3px" }}>{h}</th>
-                ))}
-                {editable && <th className="print-hide" style={{ width: "24px", padding: "6px 4px" }} />}
-              </tr>
-            </thead>
-            <tbody>
-              {waterRows.map((row, i) => (
-                <tr key={i} className="print-avoid-break" style={{ background: i % 2 === 0 ? "#fff" : light }}>
-                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${lightBorder}`, fontWeight: 600, color: primary, fontSize: "8pt" }}>
-                    {editable ? (
-                      <span
-                        contentEditable
-                        suppressContentEditableWarning
-                        className="cs-editable-text"
-                        style={{ display: "inline-block", minWidth: "30px", cursor: "text" }}
-                        onBlur={(e) => handleWaterCellBlur(i, "parameter", e.currentTarget.innerText)}
-                      >
-                        {row.parameter}
-                      </span>
-                    ) : (
-                      row.parameter
-                    )}
-                  </td>
-                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${lightBorder}`, color: "#555", fontSize: "8pt" }}>
-                    {editable ? (
-                      <span
-                        contentEditable
-                        suppressContentEditableWarning
-                        className="cs-editable-text"
-                        style={{ display: "inline-block", minWidth: "20px", cursor: "text" }}
-                        onBlur={(e) => handleWaterCellBlur(i, "unit", e.currentTarget.innerText)}
-                      >
-                        {row.unit}
-                      </span>
-                    ) : (
-                      row.unit
-                    )}
-                  </td>
-                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${lightBorder}`, color: "#333", fontSize: "8pt" }}>
-                    {editable ? (
-                      <span
-                        contentEditable
-                        suppressContentEditableWarning
-                        className="cs-editable-text"
-                        style={{ display: "inline-block", minWidth: "20px", cursor: "text" }}
-                        onBlur={(e) => handleWaterCellBlur(i, "feed", e.currentTarget.innerText)}
-                      >
-                        {row.feed}
-                      </span>
-                    ) : (
-                      row.feed
-                    )}
-                  </td>
-                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${lightBorder}`, color: "#1a6b3c", fontWeight: 600, fontSize: "8pt" }}>
-                    {editable ? (
-                      <span
-                        contentEditable
-                        suppressContentEditableWarning
-                        className="cs-editable-text"
-                        style={{ display: "inline-block", minWidth: "20px", cursor: "text" }}
-                        onBlur={(e) => handleWaterCellBlur(i, "treated", e.currentTarget.innerText)}
-                      >
-                        {row.treated}
-                      </span>
-                    ) : (
-                      row.treated
-                    )}
-                  </td>
-                  {editable && (
-                    <td className="print-hide" style={{ padding: "2px 4px", borderBottom: `1px solid ${lightBorder}`, textAlign: "center", width: "24px" }}>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteWaterRow(i)}
-                        title="Delete parameter row"
-                        style={{ background: "none", border: "none", color: "#dc2626", cursor: "pointer", fontSize: "12px", fontWeight: "bold", padding: "2px 4px" }}
-                      >
-                        ×
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {editable && (
-            <div className="print-hide" style={{ marginTop: "4px", marginBottom: "8px" }}>
-              <button
-                type="button"
-                onClick={handleAddWaterRow}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "4px",
-                  fontSize: "7.5pt",
-                  fontWeight: 600,
-                  color: primary,
-                  background: light,
-                  border: `1px dashed ${primary}`,
-                  borderRadius: "4px",
-                  padding: "4px 10px",
-                  cursor: "pointer",
-                }}
-              >
-                + Add Parameter Row
-              </button>
             </div>
-          )}
 
-          <div style={{ display: "flex", gap: "16px", marginTop: "12px" }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <ImgBox src={data.beakersImg} caption={data.beakersCap} cfg={data.beakersImgCfg} primary={primary} light={light} lightBorder={lightBorder} />
-              {data.fig1text && (
-                <div style={{ background: light, border: `1px solid ${lightBorder}`, borderRadius: "2px", padding: "8px 10px", fontSize: "7.5pt", color: "#444", lineHeight: 1.5, fontStyle: "italic", marginTop: "6px" }}>
-                  <EditText field="fig1text" value={data.fig1text} multiline style={{ fontSize: "7.5pt", color: "#444" }} />
+            <div>
+              {heading("The challenge", k1)}
+              {(["challengeProblem", "challengeLimits"] as const).map((field) => data[field] && (
+                <p key={field} style={para(k1)}><EditText field={field} value={data[field]} multiline /></p>
+              ))}
+            </div>
+
+            <div>
+              {heading("The technical solution", k1)}
+              <div style={{ display: "flex", gap: "18px", alignItems: "flex-start" }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  {(["solDesign", "solAuto", "solBOO"] as const).map((field) => data[field] && (
+                    <p key={field} style={para(k1)}><EditText field={field} value={data[field]} multiline /></p>
+                  ))}
+                </div>
+                <div style={{ width: "219px", flexShrink: 0 }}>
+                  <Photo src={data.handshakeImg} caption={data.handshakeCap} cfg={data.handshakeImgCfg} placeholder="Plant or skid photo" palette={palette} scale={k1} />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              {heading(isDesign ? "Process flow and design water balance" : "Process flow and water balance", k1)}
+              <div style={{ display: "flex", alignItems: "stretch" }}>
+                {flowSteps.map((step, i) => (
+                  <div key={i} style={{ display: "flex", alignItems: "stretch", flex: 1, minWidth: 0 }}>
+                    {i > 0 && <div style={{ alignSelf: "center", width: "20px", textAlign: "center", color: accent, fontSize: "11pt", fontWeight: 700 }}>→</div>}
+                    <FlowBox text={step} kind={i === 0 ? "feed" : i === flowSteps.length - 1 ? "product" : "stage"} palette={palette} />
+                  </div>
+                ))}
+              </div>
+              {(data.flowReject || balance) && (
+                <div style={{ marginTop: "7px", fontSize: "7.5pt", color: ORANGE, border: `1px solid ${ORANGE}`, background: "#fbeee6", borderRadius: "4px", padding: "4px 8px", textAlign: "center" }}>
+                  <strong>Reject:</strong> {data.flowReject || `${balance!.reject} ${balance!.unit}`}
                 </div>
               )}
             </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={headingStyle}>Conclusions</div>
-              <p style={{ fontSize: "8.5pt", lineHeight: 1.6, color: "#222" }}>
-                <EditText field="conclusions" value={data.conclusions} multiline style={{ fontSize: "8.5pt", color: "#222" }} />
-              </p>
+          </div>
+        </div>
+        {footer(1)}
+      </div>
+
+      {/* The PDF export and direct print both cut here */}
+      <div className="cs-page-break" style={{ height: 0 }} />
+
+      {/* ============================== PAGE 2 ============================== */}
+      <div ref={page2.ref} className="cs-page" style={pageStyle}>
+        <div style={{ background: primary, color: "#fff", padding: "14px 30px", display: "flex", justifyContent: "space-between", gap: "20px", fontSize: "8.4pt", flexShrink: 0 }}>
+          <strong>{data.csTitle}</strong>
+          <span style={{ whiteSpace: "nowrap" }}>{data.categoryLabel}</span>
+        </div>
+        {page2.overflows && tooLong(2)}
+
+        <div style={{ display: "flex", flex: 1 }}>
+          <div style={sidebarStyle}>
+            {sideSection("Built for steady operation", bullets(lines(data.perfStab)), k2)}
+            {sideSection(isDesign ? "Value by design" : "Value delivered", bullets(lines(data.valueDel)), k2)}
+            {lines(data.whereFits).length > 0 && sideSection("Where it fits", bullets(lines(data.whereFits)), k2)}
+            {sideSection("For more information", <><strong>{data.companyName}</strong><br />{data.website}</>, k2)}
+          </div>
+
+          <div style={mainStyle}>
+            {(waterRows.length > 0 || editable) && <div>
+              {heading("Before and after", k2)}
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr>
+                    {["Parameter", "Unit", isDesign ? "Feed (design)" : "Feed", isDesign ? "Treated water (design)" : "Treated water"].map((h) => <th key={h} style={th(k2)}>{h}</th>)}
+                    {editable && <th className="print-hide" data-html2canvas-ignore="true" style={{ ...th(k2), width: "24px" }} />}
+                  </tr>
+                </thead>
+                <tbody>
+                  {waterRows.map((row, i) => (
+                    <tr key={i}>
+                      <td style={{ ...td(k2, i), ...nameCell }}>{waterCell(row, i, "parameter")}</td>
+                      <td style={td(k2, i)}>{waterCell(row, i, "unit")}</td>
+                      <td style={td(k2, i)}>{waterCell(row, i, "feed")}</td>
+                      <td style={{ ...td(k2, i), color: GREEN, fontWeight: 700 }}>{waterCell(row, i, "treated")}</td>
+                      {editable && (
+                        <td className="print-hide" data-html2canvas-ignore="true" style={{ ...td(k2, i), padding: "0 4px", textAlign: "center" }}>
+                          <button type="button" onClick={() => handleDeleteWaterRow(i)} title="Delete parameter row" style={{ background: "none", border: "none", color: "#dc2626", cursor: "pointer", fontWeight: 700 }}>×</button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {editable && (
+                <button type="button" className="print-hide" data-html2canvas-ignore="true" onClick={handleAddWaterRow} style={{ marginTop: "4px", fontSize: "7.5pt", fontWeight: 600, color: primary, background: light, border: `1px dashed ${primary}`, borderRadius: "4px", padding: "3px 10px", cursor: "pointer" }}>
+                  + Add parameter row
+                </button>
+              )}
+            </div>}
+
+            {feedPairs.length > 0 && (
+              <div>
+                {heading(isDesign ? "Design feed water" : "Feed water", k2)}
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead><tr>{["Parameter", "Value", "Parameter", "Value"].map((h, i) => <th key={i} style={th(k2)}>{h}</th>)}</tr></thead>
+                  <tbody>
+                    {feedPairs.map(([a, b], i) => (
+                      <tr key={i}>
+                        <td style={{ ...td(k2, i), ...nameCell }}>{a.parameter}</td>
+                        <td style={td(k2, i)}>{withUnit(a)}</td>
+                        <td style={{ ...td(k2, i), ...nameCell }}>{b?.parameter}</td>
+                        <td style={td(k2, i)}>{withUnit(b)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {cards.length > 0 && <div>
+              {heading(isDesign ? "Design performance" : "Performance", k2)}
+              <div style={{ display: "flex", gap: "11px" }}>
+                {cards.map((card, i) => (
+                  <div key={i} style={{ flex: 1, minWidth: 0, border: `1px solid ${accent}`, borderRadius: "4px", padding: "11px 5px", textAlign: "center" }}>
+                    <div style={{ fontSize: `${17 * k2}pt`, fontWeight: 700, color: accent, lineHeight: 1.2 }}>{card.number}</div>
+                    {lines(card.label).map((l, j) => <div key={j} style={{ fontSize: "7pt", lineHeight: 1.35 }}>{l}</div>)}
+                  </div>
+                ))}
+              </div>
+              {isDesign && <div style={{ fontSize: "7.6pt", color: "#555", marginTop: "4px" }}>All plant performance figures in this case study are design values.</div>}
+            </div>}
+
+            {balance && (
+              <div>
+                {heading(`Where each day's ${balance.feed} ${balance.unit} goes`, k2)}
+                <div className="cs-fixed-height" style={{ "--cs-h": "38px", display: "flex", gap: "2px", height: "38px", color: "#fff", fontSize: "8.4pt", fontWeight: 600 } as React.CSSProperties}>
+                  <div style={{ flex: balance.treated, background: GREEN, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    {balance.treated} {balance.unit} to reuse ({balance.recovery}%)
+                  </div>
+                  {balance.reject > 0 && (
+                    <div style={{ flex: balance.reject, minWidth: "88px", background: ORANGE, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      {balance.reject} {balance.unit} ({100 - balance.recovery}%)
+                    </div>
+                  )}
+                </div>
+                <div style={{ fontSize: "7.6pt", color: "#555", marginTop: "4px" }}>Green: treated water. Orange: reject.</div>
+              </div>
+            )}
+
+            <div style={{ display: "flex", gap: "15px", alignItems: "stretch" }}>
+              <div style={{ flex: 1, minWidth: 0, background: primary, color: "#fff", borderRadius: "4px", padding: "14px 18px" }}>
+                <div style={{ fontSize: `${10.5 * k2}pt`, fontWeight: 700, color: highlight, marginBottom: "5px" }}>Conclusion</div>
+                <div style={{ fontSize: `${8.8 * k2}pt`, lineHeight: 1.5 }}><EditText field="conclusions" value={data.conclusions} multiline /></div>
+              </div>
+              <div style={{ width: "189px", flexShrink: 0, minHeight: "225px" }}>
+                <Photo src={data.beakersImg} caption={data.beakersCap} cfg={data.beakersImgCfg} placeholder="Performance certificate or trial photo" palette={palette} scale={k2} fill />
+              </div>
             </div>
           </div>
         </div>
-      </div>
-
-      {/* FOOTER */}
-      <div style={{ background: primary, padding: "8px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "8px" }}>
-        <div style={{ fontSize: "7pt", color: headerCat, letterSpacing: "0.3px" }}>
-          {data.companyName} &nbsp;|&nbsp; {data.website}
-        </div>
-        <div style={{ fontSize: "7pt", color: headerSub }}>
-          {data.division} &nbsp;·&nbsp; {data.regions}
-        </div>
+        {footer(2)}
       </div>
     </div>
   );

@@ -2,6 +2,21 @@ import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import { toast } from '@/hooks/use-toast';
 
+/**
+ * html2canvas measures the text baseline with an inline <img>. Tailwind sets every <img> to
+ * display: block, which pushes all exported text a few pixels down onto the lines below it.
+ */
+export async function captureCaseStudy(element: HTMLElement, options: Parameters<typeof html2canvas>[1]) {
+  const style = document.createElement('style');
+  style.textContent = 'img { display: inline-block !important; }';
+  document.head.appendChild(style);
+  try {
+    return await html2canvas(element, options);
+  } finally {
+    style.remove();
+  }
+}
+
 export async function printCaseStudy(caseStudyData?: any) {
   const element = document.getElementById('cs-root');
   if (!element) {
@@ -16,7 +31,7 @@ export async function printCaseStudy(caseStudyData?: any) {
     element.style.transform = 'none';
 
     // Capture at high resolution (scale 2.5 for crisp text & manageable memory)
-    const canvas = await html2canvas(element, {
+    const canvas = await captureCaseStudy(element, {
       scale: 2.5,
       useCORS: true,
       logging: false,

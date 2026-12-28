@@ -406,6 +406,24 @@
     print-color-adjust: exact !important;
   }
 
+  /* Case study: two full A4 pages with no print margin */
+  @page case-study {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  #cs-root {
+    page: case-study;
+  }
+
+  #cs-root .cs-page {
+    min-height: 296mm !important;
+  }
+
+  #cs-root .cs-fixed-height {
+    height: var(--cs-h) !important;
+  }
+
   .cs-page-break {
     break-after: page !important;
     page-break-after: always !important;
