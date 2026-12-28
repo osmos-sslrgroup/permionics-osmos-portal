@@ -77,6 +77,16 @@ export interface CaseStudyData {
   plantImgCfg: PhotoConfig;
   handshakeImgCfg: PhotoConfig;
   beakersImgCfg: PhotoConfig;
+
+  // Standard two-page format
+  /** "design" when figures come from an offer, "measured" when they come from the running plant. */
+  figuresBasis?: "design" | "measured";
+  /** One box per line, feed first and product last: "Title|detail|detail". */
+  flowSteps?: string;
+  /** Text for the reject line. Left empty, it is worked out from the flow row of the water table. */
+  flowReject?: string;
+  /** One bullet per line. The section is hidden when empty. */
+  whereFits?: string;
 }
 
 export interface Palette {
@@ -234,6 +244,12 @@ export const DEFAULT_DATA: CaseStudyData = {
   plantImgCfg: { height: 160, fit: "cover", position: "center" },
   handshakeImgCfg: { height: 180, fit: "cover", position: "center" },
   beakersImgCfg: { height: 140, fit: "cover", position: "center" },
+
+  figuresBasis: "measured",
+  flowSteps:
+    "Borewell water|24 MLD|5,000 ppm TDS\nPre-treatment\nMulti-stage RO|Low fouling membranes\nTreated water|20 MLD|<200 ppm TDS",
+  flowReject: "",
+  whereFits: "",
 };
 
 export function formatSectorDefault(sector?: string): string {
@@ -255,6 +271,12 @@ export function migrateCaseStudyData(raw: any): CaseStudyData {
     handshakeImgCfg: { ...DEFAULT_PHOTO_CFG, ...(raw.handshakeImgCfg || {}) },
     beakersImgCfg: { ...DEFAULT_PHOTO_CFG, ...(raw.beakersImgCfg || {}) },
   };
+
+  // Never fall back to the Nandesari sample for these: it would put its plant into another client's study.
+  d.figuresBasis = raw.figuresBasis === "design" ? "design" : "measured";
+  d.flowSteps = raw.flowSteps ?? "";
+  d.flowReject = raw.flowReject ?? "";
+  d.whereFits = raw.whereFits ?? "";
 
   if (!Array.isArray(d.cards)) {
     d.cards = DEFAULT_DATA.cards;

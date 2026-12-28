@@ -1,3 +1,5 @@
+import { captureCaseStudy } from "@/utils/print";
+
 /**
  * Export utilities for Case Study Generator:
  * Supports PNG, JPEG, HTML-Docx, and browser Native Print triggers.
@@ -10,13 +12,11 @@ export async function exportToImage(format: "png" | "jpeg" = "png") {
     return;
   }
 
-  const { default: html2canvas } = await import("html2canvas");
-
   const originalOverflow = document.body.style.overflow;
   document.body.style.overflow = "visible";
 
   try {
-    const canvas = await html2canvas(el, {
+    const canvas = await captureCaseStudy(el, {
       scale: 2,
       useCORS: true,
       allowTaint: true,

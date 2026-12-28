@@ -432,7 +432,6 @@ function WaterTableSidebarEditor({
             <div className="flex flex-col gap-1"><label className={lbl}>Application</label><input className={inp} value={data.application} onChange={(e) => set("application", e.target.value)} /></div>
             <div className="flex flex-col gap-1"><label className={lbl}>Capacity</label><input className={inp} value={data.capacity} onChange={(e) => set("capacity", e.target.value)} /></div>
           </div>
-          <div className="flex flex-col gap-1"><label className={lbl}>Stat bar headline</label><input className={inp} value={data.statBar} onChange={(e) => set("statBar", e.target.value)} /></div>
 
           {/* CUSTOM SITE INFORMATION CONFIGURATION */}
           <div className={sec} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -481,9 +480,6 @@ function WaterTableSidebarEditor({
             ))}
           </div>
 
-          <div className={sec}>Sidebar Bullets</div>
-          <div className="flex flex-col gap-1"><label className={lbl}>Key outcome bullets (one per line)</label><textarea className={ta} rows={5} value={data.sidebarBullets} onChange={(e) => set("sidebarBullets", e.target.value)} /></div>
-
           {/* EDITABLE/TOGGLEABLE SIDEBAR SECTIONS */}
           <div className={sec}>Custom Sections</div>
           
@@ -531,28 +527,6 @@ function WaterTableSidebarEditor({
             )}
           </div>
 
-          {/* Operations Section */}
-          <div className="border border-border p-2 rounded mb-1 bg-card flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <input 
-                type="checkbox" 
-                id="sec-op-show"
-                checked={data.showOperations ?? true} 
-                onChange={(e) => set("showOperations", e.target.checked)} 
-                className="cursor-pointer"
-              />
-              <label htmlFor="sec-op-show" className="text-[10px] font-bold text-foreground cursor-pointer select-none">Show Operations</label>
-            </div>
-            {(data.showOperations ?? true) && (
-              <div className="flex flex-col gap-1">
-                <label className={lbl}>Section Title</label>
-                <input className={inp} value={data.operationsLabel || "Operations"} onChange={(e) => set("operationsLabel", e.target.value)} />
-                <label className={lbl}>Description</label>
-                <textarea className={ta} rows={3} value={data.operations} onChange={(e) => set("operations", e.target.value)} />
-              </div>
-            )}
-          </div>
-
           <div className={sec}>Header &amp; Footer</div>
           <div className="flex flex-col gap-1"><label className={lbl}>Category label (header banner)</label><input className={inp} value={data.categoryLabel} onChange={(e) => set("categoryLabel", e.target.value)} /></div>
           <div className="flex flex-col gap-1"><label className={lbl}>Company name</label><input className={inp} value={data.companyName} onChange={(e) => set("companyName", e.target.value)} /></div>
@@ -565,7 +539,7 @@ function WaterTableSidebarEditor({
         {tab === "content" && <>
           <div className={sec}>Introduction</div>
           <div className="flex flex-col gap-1"><label className={lbl}>Introduction paragraph(s) — blank line = new paragraph *</label><textarea className={ta} rows={6} value={data.intro} onChange={(e) => set("intro", e.target.value)} /></div>
-          <div className="flex flex-col gap-1"><label className={lbl}>Plant image caption</label><input className={inp} value={data.plantCap} onChange={(e) => set("plantCap", e.target.value)} /></div>
+          <div className="flex flex-col gap-1"><label className={lbl}>Client site photo caption</label><input className={inp} value={data.plantCap} onChange={(e) => set("plantCap", e.target.value)} /></div>
           <div className={sec}>The Challenge</div>
           <div className="flex flex-col gap-1"><label className={lbl}>The Problem paragraph *</label><textarea className={ta} rows={4} value={data.challengeProblem} onChange={(e) => set("challengeProblem", e.target.value)} /></div>
           <div className="flex flex-col gap-1"><label className={lbl}>Existing Limitations paragraph</label><textarea className={ta} rows={3} value={data.challengeLimits} onChange={(e) => set("challengeLimits", e.target.value)} /></div>
@@ -573,11 +547,21 @@ function WaterTableSidebarEditor({
           <div className="flex flex-col gap-1"><label className={lbl}>System Design paragraph *</label><textarea className={ta} rows={3} value={data.solDesign} onChange={(e) => set("solDesign", e.target.value)} /></div>
           <div className="flex flex-col gap-1"><label className={lbl}>Automation &amp; Control paragraph</label><textarea className={ta} rows={3} value={data.solAuto} onChange={(e) => set("solAuto", e.target.value)} /></div>
           <div className="flex flex-col gap-1"><label className={lbl}>Delivery Model paragraph</label><textarea className={ta} rows={3} value={data.solBOO} onChange={(e) => set("solBOO", e.target.value)} /></div>
-          <div className="flex flex-col gap-1"><label className={lbl}>Partnership image caption</label><input className={inp} value={data.handshakeCap} onChange={(e) => set("handshakeCap", e.target.value)} /></div>
+          <div className="flex flex-col gap-1"><label className={lbl}>Plant or skid photo caption</label><input className={inp} value={data.handshakeCap} onChange={(e) => set("handshakeCap", e.target.value)} /></div>
         </>}
 
         {/* DATA TAB */}
         {tab === "data" && <>
+          <div className={sec}>Figures</div>
+          <div className="flex flex-col gap-1"><label className={lbl}>These figures are</label>
+            <select className={sel} value={data.figuresBasis || "measured"} onChange={(e) => set("figuresBasis", e.target.value as CaseStudyData["figuresBasis"])}>
+              <option value="measured">Measured at the running plant</option>
+              <option value="design">Design values from the offer</option>
+            </select>
+          </div>
+          <div className={sec}>Process Flow</div>
+          <div className="flex flex-col gap-1"><label className={lbl}>One box per line: Title|detail|detail</label><textarea className={ta} rows={5} value={data.flowSteps || ""} onChange={(e) => set("flowSteps", e.target.value)} placeholder={"Feed water|600 KLD|10,000 ppm TDS\nRO-II|70% recovery\nTreated water|502 KLD|<190 ppm TDS"} /></div>
+          <div className="flex flex-col gap-1"><label className={lbl}>Reject text (empty = calculated)</label><input className={inp} value={data.flowReject || ""} onChange={(e) => set("flowReject", e.target.value)} /></div>
           <div className={sec}>Result Cards (up to 4)</div>
           {data.cards.map((card, i) => (
             <div key={i} className="grid grid-cols-2 gap-1.5">
@@ -593,12 +577,11 @@ function WaterTableSidebarEditor({
             sec={sec}
           />
           <div className={sec}>Page 2 Sidebar</div>
-          <div className="flex flex-col gap-1"><label className={lbl}>Performance Stability bullets (one per line)</label><textarea className={ta} rows={4} value={data.perfStab} onChange={(e) => set("perfStab", e.target.value)} /></div>
-          <div className="flex flex-col gap-1"><label className={lbl}>Value Delivered bullets (one per line)</label><textarea className={ta} rows={4} value={data.valueDel} onChange={(e) => set("valueDel", e.target.value)} /></div>
-          <div className="flex flex-col gap-1"><label className={lbl}>Environmental Impact</label><textarea className={ta} rows={2} value={data.envImpact} onChange={(e) => set("envImpact", e.target.value)} /></div>
+          <div className="flex flex-col gap-1"><label className={lbl}>Built for steady operation bullets (one per line)</label><textarea className={ta} rows={4} value={data.perfStab} onChange={(e) => set("perfStab", e.target.value)} /></div>
+          <div className="flex flex-col gap-1"><label className={lbl}>Value bullets (one per line)</label><textarea className={ta} rows={4} value={data.valueDel} onChange={(e) => set("valueDel", e.target.value)} /></div>
+          <div className="flex flex-col gap-1"><label className={lbl}>Where it fits bullets (one per line)</label><textarea className={ta} rows={3} value={data.whereFits || ""} onChange={(e) => set("whereFits", e.target.value)} /></div>
           <div className={sec}>Conclusions</div>
-          <div className="flex flex-col gap-1"><label className={lbl}>Beakers image caption</label><input className={inp} value={data.beakersCap} onChange={(e) => set("beakersCap", e.target.value)} /></div>
-          <div className="flex flex-col gap-1"><label className={lbl}>Figure 1 text</label><textarea className={ta} rows={4} value={data.fig1text} onChange={(e) => set("fig1text", e.target.value)} /></div>
+          <div className="flex flex-col gap-1"><label className={lbl}>Certificate or trial photo caption</label><input className={inp} value={data.beakersCap} onChange={(e) => set("beakersCap", e.target.value)} /></div>
           <div className="flex flex-col gap-1"><label className={lbl}>Conclusions paragraph</label><textarea className={ta} rows={5} value={data.conclusions} onChange={(e) => set("conclusions", e.target.value)} /></div>
         </>}
 
@@ -606,9 +589,9 @@ function WaterTableSidebarEditor({
         {tab === "images" && <>
           <div className={sec}>Photo Settings</div>
           <p className="text-[10px] text-gray-500 leading-relaxed">Upload each photo then adjust height, fit mode, and crop anchor.</p>
-          <PhotoControls label="Plant / Facility Photo" imgField="plantImg" cfgField="plantImgCfg" inputRef={plantRef} />
-          <PhotoControls label="Partnership / Client Photo" imgField="handshakeImg" cfgField="handshakeImgCfg" inputRef={handshakeRef} />
-          <PhotoControls label="Before / After Beakers Photo" imgField="beakersImg" cfgField="beakersImgCfg" inputRef={beakersRef} />
+          <PhotoControls label="Introduction: client site photo" imgField="plantImg" cfgField="plantImgCfg" inputRef={plantRef} />
+          <PhotoControls label="Technical solution: plant or skid photo" imgField="handshakeImg" cfgField="handshakeImgCfg" inputRef={handshakeRef} />
+          <PhotoControls label="Conclusion: performance certificate or trial photo" imgField="beakersImg" cfgField="beakersImgCfg" inputRef={beakersRef} />
         </>}
 
         {/* STYLE TAB */}
